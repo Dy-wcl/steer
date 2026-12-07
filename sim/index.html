@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RM 四舵轮步兵 3D 运动学与实车遥测仿真</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg-dark: #0d1117;
+      --panel-bg: #151b23;
+      --card-bg: #1c2430;
+      --border: #2b3648;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --cyan: #22d3ee;
+      --amber: #f59e0b;
+      --emerald: #10b981;
+      --rose: #f43f5e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+    }
+    .layout {
+      display: flex;
+      width: 100%;
+      height: 100%;
+    }
+    .viewport-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      overflow: hidden;
+    }
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+    }
+    .top-toolbar {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+    .toolbar-group {
+      display: flex;
+      gap: 6px;
+      background: rgba(21, 27, 35, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      padding: 5px 7px;
+      border-radius: 8px;
+      pointer-events: auto;
+      align-items: center;
+    }
+    button, select {
+      background: var(--card-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover, select:hover {
+      border-color: #4c6182;
+      background: #243040;
+    }
+    button.active {
+      background: rgba(59, 130, 246, 0.22);
+      border-color: var(--accent);
+      color: #93c5fd;
+    }
+    button.danger {
+      border-color: rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+    }
+    button.danger:hover {
+      background: rgba(244, 63, 94, 0.18);
+    }
+    .hud-bottom {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: rgba(21, 27, 35, 0.86);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      pointer-events: none;
+    }
+    .legend-row {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .pose-bar {
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+    }
+    .wheel-label {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(13, 17, 23, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      pointer-events: none;
+      white-space: nowrap;
+      color: #cbd5e1;
+    }
+    .wheel-label .rev-tag {
+      color: #fda4af;
+      font-weight: 600;
+      margin-left: 4px;
+    }
+    .drop-mask {
+      position: absolute;
+      inset: 12px;
+      border: 2px dashed var(--cyan);
+      border-radius: 12px;
+      background: rgba(13, 17, 23, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      color: var(--cyan);
+      z-index: 20;
+      pointer-events: none;
+    }
+    .drop-mask.visible { display: flex; }
+    .crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 22px;
+      height: 22px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      display: none;
+      z-index: 15;
+    }
+    .crosshair.visible { display: block; }
+    .crosshair::before, .crosshair::after {
+      content: "";
+      position: absolute;
+      background: rgba(56, 189, 248, 0.85);
+    }
+    .crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
+    .crosshair::after { top: 10px; left: 0; height: 2px; width: 22px; }
+
+    /* 右侧控制栏 */
+    .sidebar {
+      width: 390px;
+      height: 100%;
+      background: var(--panel-bg);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .section {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .section-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .seg-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 5px;
+    }
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+    .slider-val {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-weight: 600;
+      color: var(--cyan);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: #d1d5db;
+      cursor: pointer;
+      user-select: none;
+    }
+    .status-box {
+      font-size: 11.5px;
+      padding: 7px 8px;
+      border-radius: 6px;
+      background: rgba(13, 17, 23, 0.65);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .status-box.ok { border-color: rgba(16, 185, 129, 0.45); color: #a7f3d0; }
+    .status-box.err { border-color: rgba(244, 63, 94, 0.45); color: #fecdd3; }
+    table.telemetry-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    table.telemetry-table th, table.telemetry-table td {
+      padding: 5px 4px;
+      text-align: right;
+      border-bottom: 1px solid rgba(43, 54, 72, 0.65);
+    }
+    table.telemetry-table th:first-child,
+    table.telemetry-table td:first-child {
+      text-align: left;
+    }
+    table.telemetry-table th {
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .badge-fwd {
+      color: var(--emerald);
+      font-weight: 600;
+    }
+    .badge-rev {
+      color: var(--rose);
+      font-weight: 600;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      align-items: center;
+      font-size: 12px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <div class="viewport-wrap" id="viewport-wrap">
+      <div id="canvas-container"></div>
+      <div id="labels-layer"></div>
+      <div class="crosshair" id="crosshair"></div>
+      <div class="drop-mask" id="drop-mask">松开鼠标导入 .glb / .gltf 舵轮步兵模型</div>
+
+      <div class="top-toolbar">
+        <div class="toolbar-group">
+          <span style="color:var(--muted);font-size:11.5px;padding:0 4px;">视角:</span>
+          <button id="cam-iso" class="active">3D 透视</button>
+          <button id="cam-top">俯视对照 (2D)</button>
+          <button id="cam-wheel">舵轮特写</button>
+          <button id="cam-follow">跟随车体</button>
+          <button id="btn-reset-pose">重置场地位置</button>
+        </div>
+        <div class="toolbar-group">
+          <span style="color:var(--muted);font-size:11.5px;padding:0 3px;">场地:</span>
+          <select id="arena-select" title="切换精准赛场模型">
+            <option value="rmul_3v3" selected>RMUL2027 3V3 (12.6×8.6m)</option>
+            <option value="rmul_1v1">RMUL2027 1V1 (5.6×5.6m)</option>
+            <option value="procedural">RM 标准环氧场地</option>
+          </select>
+          <button id="btn-team-blue" class="active" title="切换四面装甲板为蓝方">蓝方</button>
+          <button id="btn-team-red" title="切换四面装甲板为红方">红方</button>
+          <button id="btn-toggle-vectors" class="active" title="显示或隐藏四轮矢量箭头">矢量箭头</button>
+          <button id="btn-builtin-model" class="active">内置 3D 车模</button>
+          <button id="btn-load-glb">导入 .glb / .gltf</button>
+          <input type="file" id="glb-file-input" accept=".glb,.gltf" class="hidden" />
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="legend-row">
+          <span><i class="dot" style="background:var(--cyan)"></i>纯运动学期望方向</span>
+          <span><i class="dot" style="background:var(--amber)"></i>±90° 劣弧优化目标角</span>
+          <span><i class="dot" style="background:var(--emerald)"></i>当前实际舵向与推力矢量</span>
+          <span style="color:var(--muted)">快捷键: WASD 平移 · Q/E 旋转 · Space 归零</span>
+        </div>
+        <div class="pose-bar" id="pose-readout">
+          坐标系: +X 车头(红) · +Y 左(绿) · +Z 上(蓝) | 位姿 x=0.00m, y=0.00m, yaw=0.0° | 车速 vx=0.00m/s, vy=0.00m/s, wz=0.0rad/s
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <!-- 1. 数据源 -->
+      <div class="section">
+        <div class="section-title">
+          <span>1. 数据源模式</span>
+          <span id="fps-readout" style="color:var(--muted);font-weight:400;font-size:11px;">60 FPS</span>
+        </div>
+        <div class="seg-tabs">
+          <button id="tab-virtual" class="active">虚拟遥控 / 滑块仿真</button>
+          <button id="tab-probe">EmberProbe 实车跟随</button>
+        </div>
+
+        <div id="probe-panel" class="hidden" style="display:flex;flex-direction:column;gap:7px;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button id="btn-probe-toggle" style="flex:1;">开始读取 g_chassis_sim_telemetry</button>
+            <select id="probe-interval" title="采样轮询间隔（对齐 .vscode/settings.json 30Hz）">
+              <option value="33" selected>30 Hz</option>
+              <option value="50">20 Hz</option>
+              <option value="100">10 Hz</option>
+            </select>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="chk-fallback-kin" checked />
+            <span>未接 CAN 电机时自动展示固件运动学解算角</span>
+          </label>
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+            <span style="font-size:11.5px;color:var(--muted);">云台零点:</span>
+            <input type="number" id="input-yaw-zero" value="0" step="1" style="width:68px;background:var(--bg-dark);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:3px 6px;font-size:12px;" />
+            <button id="btn-yaw-set-front" title="把当前云台角度设为车头正前 +X">设当前为正前</button>
+            <button id="btn-yaw-flip180" title="将枪管朝向翻转 180°">翻转 180°</button>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="chk-yaw-invert" />
+            <span>云台 YAW 方向取反（若实车左右转向相反时勾选）</span>
+          </label>
+          <div class="status-box" id="probe-status">
+            未连接。请使用 <code>node sim/server.js</code> 启动页面，并在 VS Code EmberProbe 连接探针后点击上方按钮。
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 速度指令与控制模式 -->
+      <div class="section" id="virtual-panel">
+        <div class="section-title">
+          <span>2. 底盘模式与速度指令 (对齐 chassis_control.c)</span>
+        </div>
+        <div class="mode-tabs">
+          <button id="mode-normal" class="active">正常舵轮 (MID)</button>
+          <button id="mode-gyro">小陀螺 (DOWN)</button>
+          <button id="mode-stop" class="danger">安全停止 (UP)</button>
+        </div>
+        <div class="seg-tabs">
+          <button id="mode-follow" title="枪管随鼠标视角转向，底盘自动跟随云台，WASD 沿枪管方向移动">跟随模式 (鼠标云台)</button>
+          <button id="mode-mouse-gyro" title="枪管随鼠标视角转向，底盘持续小陀螺自转，WASD 沿枪管方向移动">小陀螺 (鼠标云台)</button>
+        </div>
+        <div class="status-box ok hidden" id="mouse-mode-hint">
+          鼠标云台模式已激活：点击 3D 画面锁定鼠标（或按住左键拖拽）控制枪管转向 · WASD 沿枪管前方移动 · ESC 解锁鼠标 · 切回上方“正常舵轮”即恢复底盘坐标系。
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>target_vx (前进 +X / 后退 -X)</span>
+            <span class="slider-val" id="val-vx">0 RPM</span>
+          </div>
+          <input type="range" id="slider-vx" min="-5000" max="5000" step="50" value="0" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>target_vy (左移 +Y / 右移 -Y)</span>
+            <span class="slider-val" id="val-vy">0 RPM</span>
+          </div>
+          <input type="range" id="slider-vy" min="-5000" max="5000" step="50" value="0" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>target_wz (顺时针旋转 +wz)</span>
+            <span class="slider-val" id="val-wz">0 RPM</span>
+          </div>
+          <input type="range" id="slider-wz" min="-5000" max="5000" step="50" value="0" />
+        </div>
+
+        <div class="preset-grid">
+          <button data-preset="fwd">正前平移</button>
+          <button data-preset="left">横向左移</button>
+          <button data-preset="diag">左前 45°</button>
+          <button data-preset="spin">原地顺时针</button>
+          <button data-preset="flip">反向突切(测劣弧)</button>
+          <button data-preset="zero" class="danger">全部归零</button>
+        </div>
+      </div>
+
+      <!-- 3. 算法与运动学参数 -->
+      <div class="section">
+        <div class="section-title">3. 舵轮优化与场地运动</div>
+        <label class="check-row">
+          <input type="checkbox" id="chk-minor-arc" checked />
+          <span>启用 ±90° 劣弧优化（大转角不掉头、反转驱动轮）</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="chk-cos-scale" checked />
+          <span>启用 cos(Δθ) 余弦投影平滑降速（防侧滑拖拽）</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="chk-ground-move" />
+          <span>开启虚拟地面位移（四轮正解算里程计驱动整车移动）</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="chk-world-centric" checked />
+          <span>小陀螺模式下按场地/云台坐标系保持直线平移</span>
+        </label>
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>虚拟 GM6020 转向响应速度</span>
+            <span class="slider-val" id="val-resp">1.0x (实车 300RPM)</span>
+          </div>
+          <input type="range" id="slider-resp" min="0.15" max="3.0" step="0.05" value="1.0" />
+        </div>
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>虚拟 M3508 驱动轮速倍率</span>
+            <span class="slider-val" id="val-drive-scale">2.0x</span>
+          </div>
+          <input type="range" id="slider-drive-scale" min="0.5" max="4.5" step="0.1" value="2.0" />
+        </div>
+      </div>
+
+      <!-- 4. GLB 模型节点映射配置 -->
+      <div class="section" id="glb-config-section">
+        <div class="section-title">4. 外部 .glb 模型校准与节点绑定</div>
+        <div class="form-grid">
+          <span>模型缩放:</span>
+          <select id="glb-scale">
+            <option value="1" selected>1.0 (Blender 米单位)</option>
+            <option value="0.001">0.001 (毫米转米)</option>
+            <option value="0.01">0.01 (厘米转米)</option>
+          </select>
+          <span>舵架旋转轴:</span>
+          <select id="glb-steer-axis">
+            <option value="y" selected>局部 Y 轴 (glTF 默认上轴)</option>
+            <option value="z">局部 Z 轴</option>
+            <option value="-y">局部 -Y 轴 (反向)</option>
+            <option value="-z">局部 -Z 轴 (反向)</option>
+          </select>
+          <span>驱动轮滚动轴:</span>
+          <select id="glb-wheel-axis">
+            <option value="-z" selected>局部 -Z 轴</option>
+            <option value="z">局部 +Z 轴</option>
+            <option value="x">局部 +X 轴</option>
+            <option value="-x">局部 -X 轴</option>
+            <option value="y">局部 +Y 轴</option>
+          </select>
+        </div>
+        <div class="status-box" id="glb-bind-status">
+          当前使用内置 0.36m × 0.36m 占位车模。导出 Blender <code>.glb</code> 时将节点命名为
+          <code>chassis_base</code>、<code>steer_fl/fr/rl/rr</code>、<code>wheel_fl/fr/rl/rr</code> 即可自动绑定。
+        </div>
+      </div>
+
+      <!-- 5. 四轮实时状态表 -->
+      <div class="section">
+        <div class="section-title">5. 四轮组实时解算与反馈状态</div>
+        <div class="status-box" style="padding:5px 7px;font-size:11px;">
+          标定零点: FL=4056 · FR=6820 · RL=4007 · RR=7461 | 舵向全反 · FR驱动反 | CAN1舵/CAN2驱
+        </div>
+        <table class="telemetry-table">
+          <thead>
+            <tr>
+              <th>轮位(ID)</th>
+              <th>目标角</th>
+              <th>当前角</th>
+              <th>原码</th>
+              <th>Δθ/cos</th>
+              <th>目标/实际RPM</th>
+              <th>驱动</th>
+            </tr>
+          </thead>
+          <tbody id="telemetry-tbody"></tbody>
+        </table>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
